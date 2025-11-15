@@ -1,0 +1,12 @@
+{
+  "server_url": "http://YOUR_SERVER_URL:5000",
+  "device_id": "lcd-display-001",
+  "device_name": "LCD Display (Framebuffer)",
+  "device_type": "display",
+  "update_interval": 3600,
+  "display_handler": "{script_dir}/display_handlers/framebuffer.sh {image_path}",
+  "metadata": {
+    "display_type": "Linux framebuffer",
+    "resolution": "auto"
+  }
+}

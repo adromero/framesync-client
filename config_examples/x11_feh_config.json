@@ -1,0 +1,12 @@
+{
+  "server_url": "http://YOUR_SERVER_URL:5000",
+  "device_id": "display-002",
+  "device_name": "Desktop Display",
+  "device_type": "display",
+  "update_interval": 3600,
+  "display_handler": "{script_dir}/display_handlers/feh_fullscreen.sh {image_path}",
+  "metadata": {
+    "display_type": "X11 desktop",
+    "resolution": "auto"
+  }
+}

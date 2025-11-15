@@ -1,0 +1,23 @@
+[Unit]
+Description=FrameSync Client - Universal Display Client
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=YOUR_USER
+WorkingDirectory=/path/to/framesync-client
+ExecStart=python3 client.py
+Restart=always
+RestartSec=30
+StandardOutput=journal
+StandardError=journal
+
+# Environment
+Environment="PYTHONUNBUFFERED=1"
+
+# Give the service time to handle display updates
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

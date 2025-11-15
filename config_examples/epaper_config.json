@@ -1,0 +1,12 @@
+{
+  "server_url": "http://YOUR_SERVER_URL:5000",
+  "device_id": "epaper-display-001",
+  "device_name": "E-Paper Display",
+  "device_type": "display",
+  "update_interval": 3600,
+  "display_handler": "python3 {script_dir}/display_image.py {image_path}",
+  "metadata": {
+    "display_type": "5.65inch 7-color e-paper",
+    "resolution": "600x448"
+  }
+}

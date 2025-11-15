@@ -1,0 +1,12 @@
+{
+  "server_url": "http://YOUR_SERVER_URL:5000",
+  "device_id": "tablet-001",
+  "device_name": "Tablet Display",
+  "device_type": "display",
+  "update_interval": 3600,
+  "display_handler": "{script_dir}/display_handlers/chromium_kiosk.sh {image_path}",
+  "metadata": {
+    "display_type": "Chromium kiosk",
+    "resolution": "auto"
+  }
+}
