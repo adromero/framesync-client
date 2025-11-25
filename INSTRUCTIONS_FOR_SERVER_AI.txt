@@ -1,0 +1,160 @@
+================================================================================
+COPY THIS ENTIRE MESSAGE TO YOUR FRAMESYNC SERVER AI
+================================================================================
+
+I need you to implement a push notification system for the FrameSync server so that remote clients can receive immediate updates when "Display on Frame" is clicked in the web interface.
+
+CONTEXT:
+- The server currently has a "Display on Frame" button that only works for locally-connected displays
+- Remote clients (e-paper displays on separate Raspberry Pis) poll every hour and miss immediate updates
+- We need to add a notification queue so clients can check for updates every 10 seconds
+
+GOAL: Implement server-side notification system with these new API endpoints:
+1. GET /api/devices/{device_id}/notifications - Returns pending notifications
+2. DELETE /api/devices/{device_id}/notifications/{notification_id} - Clears notification
+3. Modify POST /api/display/{filename} - Create notifications for remote devices
+
+IMPLEMENTATION STEPS:
+
+1. ADD NOTIFICATIONS TABLE TO DATABASE:
+```sql
+CREATE TABLE IF NOT EXISTS notifications (
+    id TEXT PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    action TEXT DEFAULT 'display_image',
+    image_filename TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (device_id) REFERENCES devices(device_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_device ON notifications(device_id);
+```
+
+2. ADD DATABASE HELPER FUNCTIONS (in database.py):
+```python
+import uuid
+from datetime import datetime
+
+def create_notification(device_id, action='display_image', image_filename=None):
+    """Create a notification for a device"""
+    conn = get_db_connection()
+    notification_id = str(uuid.uuid4())
+    conn.execute('''
+        INSERT INTO notifications (id, device_id, action, image_filename, created_at)
+        VALUES (?, ?, ?, ?, ?)
+    ''', (notification_id, device_id, action, image_filename, datetime.utcnow()))
+    conn.commit()
+    conn.close()
+    return notification_id
+
+def get_device_notifications(device_id):
+    """Get pending notifications for a device"""
+    conn = get_db_connection()
+    notifications = conn.execute('''
+        SELECT id, device_id, action, image_filename, created_at
+        FROM notifications WHERE device_id = ? ORDER BY created_at ASC
+    ''', (device_id,)).fetchall()
+    conn.close()
+    return [dict(row) for row in notifications]
+
+def delete_notification(notification_id):
+    """Delete a notification after it's been processed"""
+    conn = get_db_connection()
+    conn.execute('DELETE FROM notifications WHERE id = ?', (notification_id,))
+    conn.commit()
+    conn.close()
+```
+
+3. ADD API ENDPOINT - GET NOTIFICATIONS (in server.py):
+```python
+@app.route('/api/devices/<device_id>/notifications', methods=['GET'])
+@limiter.limit("120 per minute")
+def get_notifications(device_id):
+    """Get pending notifications for a device"""
+    try:
+        notifications = get_device_notifications(device_id)
+        if notifications:
+            notification = notifications[0]
+            return jsonify({
+                'has_update': True,
+                'notification_id': notification['id'],
+                'action': notification['action'],
+                'image_filename': notification['image_filename'],
+                'timestamp': notification['created_at']
+            })
+        return jsonify({'has_update': False})
+    except Exception as e:
+        logger.error(f"Error getting notifications: {e}")
+        return jsonify({'error': str(e)}), 500
+```
+
+4. ADD API ENDPOINT - DELETE NOTIFICATION (in server.py):
+```python
+@app.route('/api/devices/<device_id>/notifications/<notification_id>', methods=['DELETE'])
+@limiter.limit("120 per minute")
+def clear_notification(device_id, notification_id):
+    """Clear a notification after processing"""
+    try:
+        notifications = get_device_notifications(device_id)
+        if not any(n['id'] == notification_id for n in notifications):
+            return jsonify({'error': 'Notification not found'}), 404
+        delete_notification(notification_id)
+        return jsonify({'success': True})
+    except Exception as e:
+        logger.error(f"Error clearing notification: {e}")
+        return jsonify({'error': str(e)}), 500
+```
+
+5. MODIFY EXISTING /api/display/{filename} ENDPOINT:
+Add this after the local display logic but before returning:
+
+```python
+# Notify all remote devices that have access to this image
+devices_with_access = get_devices_for_image(filename)
+notifications_created = 0
+for device in devices_with_access:
+    create_notification(device['device_id'], 'display_image', filename)
+    notifications_created += 1
+
+logger.info(f"Created {notifications_created} notifications for remote devices")
+```
+
+You'll need to implement get_devices_for_image() based on your permission system.
+
+6. ADD CLEANUP (optional but recommended):
+```python
+def cleanup_old_notifications(hours=24):
+    """Clean up old notifications"""
+    conn = get_db_connection()
+    conn.execute('''
+        DELETE FROM notifications
+        WHERE created_at < datetime('now', '-' || ? || ' hours')
+    ''', (hours,))
+    conn.commit()
+    conn.close()
+```
+
+TESTING:
+After implementation, test with:
+1. curl http://localhost:5000/api/devices/epaper-display-001/notifications
+   - Should return {"has_update": false} initially
+
+2. Click "Display on Frame" in web interface
+
+3. curl http://localhost:5000/api/devices/epaper-display-001/notifications
+   - Should return {"has_update": true, "notification_id": "...", ...}
+
+IMPORTANT NOTES:
+- Rate limit is 120/min (higher than normal to allow frequent polling)
+- Notifications are created for ALL devices with access to the image
+- You need to check your database schema for image-to-device permissions
+- The system is backward compatible - old clients continue to work
+
+QUESTIONS TO VERIFY BEFORE IMPLEMENTING:
+1. What is your current table structure for storing device permissions?
+2. Is there an existing get_devices_for_image() function or similar?
+3. Do you have a devices table with device_id as primary key?
+
+Please implement these changes and test the endpoints.
+
+================================================================================

@@ -45,6 +45,7 @@ def load_config():
         'device_name': os.getenv('FRAMESYNC_DEVICE_NAME', 'Display Device'),
         'device_type': os.getenv('FRAMESYNC_DEVICE_TYPE', 'display'),
         'update_interval': int(os.getenv('FRAMESYNC_UPDATE_INTERVAL', '3600')),
+        'notification_interval': int(os.getenv('FRAMESYNC_NOTIFICATION_INTERVAL', '10')),
         'display_handler': os.getenv('FRAMESYNC_DISPLAY_HANDLER', 'python3 {script_dir}/display_image.py {image_path}'),
         'metadata': {
             'display_type': os.getenv('FRAMESYNC_DISPLAY_TYPE', 'generic'),
@@ -113,6 +114,40 @@ def register_device(config):
 
     except requests.exceptions.RequestException as e:
         logger.error(f"Failed to register device: {e}")
+        return False
+
+
+def check_notifications(config):
+    """Check for pending notifications from the server"""
+    url = f"{config['server_url']}/api/devices/{config['device_id']}/notifications"
+
+    try:
+        response = requests.get(url, timeout=5)
+        response.raise_for_status()
+
+        data = response.json()
+        if data.get('has_update'):
+            logger.info(f"Notification received: {data.get('action', 'display_image')}")
+            return data
+        return None
+
+    except requests.exceptions.RequestException as e:
+        logger.debug(f"Failed to check notifications: {e}")
+        return None
+
+
+def clear_notification(config, notification_id):
+    """Clear a notification after it has been processed"""
+    url = f"{config['server_url']}/api/devices/{config['device_id']}/notifications/{notification_id}"
+
+    try:
+        response = requests.delete(url, timeout=5)
+        response.raise_for_status()
+        logger.info(f"Cleared notification: {notification_id}")
+        return True
+
+    except requests.exceptions.RequestException as e:
+        logger.warning(f"Failed to clear notification: {e}")
         return False
 
 
@@ -205,6 +240,30 @@ def display_image(filepath, config):
         return False
 
 
+def display_specific_image(filename, config):
+    """Download and display a specific image by filename"""
+    # Construct the image URL
+    image_url = f"{config['server_url']}/uploads/{filename}"
+
+    logger.info(f"Displaying specific image from notification: {filename}")
+
+    # Download the image
+    filepath = download_image(image_url, filename)
+    if not filepath:
+        logger.error("Failed to download specific image")
+        return False
+
+    # Display the image
+    if not display_image(filepath, config):
+        logger.error("Failed to display specific image")
+        return False
+
+    # Cleanup old images
+    cleanup_cache()
+
+    return True
+
+
 def cleanup_cache():
     """Clean up old cached images, keeping only the most recent 5"""
     if not CACHE_DIR.exists():
@@ -260,21 +319,48 @@ def run_once(config):
 
 
 def run_continuous(config):
-    """Run in continuous mode, updating at configured interval"""
+    """Run in continuous mode with notification support"""
     logger.info("Starting FrameSync client in continuous mode")
     logger.info(f"Server: {config['server_url']}")
     logger.info(f"Device ID: {config['device_id']}")
     logger.info(f"Update interval: {config['update_interval']} seconds")
+    logger.info(f"Notification check interval: {config['notification_interval']} seconds")
+
+    last_full_update = 0
 
     while True:
         try:
-            run_once(config)
+            # Check for notifications (fast poll)
+            notification = check_notifications(config)
+
+            if notification:
+                logger.info("Processing notification - triggering immediate update")
+
+                # If notification specifies a specific image, display that one
+                if notification.get('image_filename'):
+                    success = display_specific_image(notification['image_filename'], config)
+                else:
+                    # Otherwise, fetch next random image
+                    success = run_once(config)
+
+                # Clear the notification after processing (even if display failed)
+                if 'notification_id' in notification:
+                    clear_notification(config, notification['notification_id'])
+
+                if success:
+                    last_full_update = time.time()
+
+            # Also do regular updates at the configured interval (fallback)
+            elif time.time() - last_full_update >= config['update_interval']:
+                logger.info("Regular scheduled update")
+                run_once(config)
+                last_full_update = time.time()
+
         except Exception as e:
             logger.error(f"Error in update cycle: {e}")
 
-        # Wait for next update
-        logger.info(f"Waiting {config['update_interval']} seconds until next update...")
-        time.sleep(config['update_interval'])
+        # Wait for next notification check
+        time.sleep(config['notification_interval'])
 
 
 def main():
